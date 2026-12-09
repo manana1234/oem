@@ -1,4 +1,5 @@
 import bz2
+import codecs
 import gzip
 import lzma
 import warnings
@@ -223,11 +224,28 @@ def is_kvn(file_path: Union[str, Path]) -> bool:
     returns:
         result (bool): True if file is KVN, false if XML.
     """
-    with _open(file_path, "rt") as target_file:
-        character = target_file.read(1)
-        while character and character.isspace():
-            character = target_file.read(1)
-        return character != "<"
+    # Read raw bytes so that XML files encoded as UTF-16 (which start with a
+    # byte-order mark) are not decoded with the default text encoding.
+    with _open(file_path, "rb") as target_file:
+        prefix = target_file.read(4096)
+    text = _decode_prefix(prefix)
+    return text.lstrip()[:1] != "<"
+
+
+def _decode_prefix(prefix: bytes) -> str:
+    """Decode the start of a CCSDS message, honoring a byte-order mark.
+
+    Args:
+        prefix (bytes): Leading bytes of the (decompressed) file.
+
+    Returns:
+        text (str): Decoded text. Trailing partial characters are dropped.
+    """
+    if prefix.startswith(codecs.BOM_UTF16_LE) or prefix.startswith(codecs.BOM_UTF16_BE):
+        encoding = "utf-16"
+    else:
+        encoding = "utf-8-sig"
+    return prefix.decode(encoding, errors="ignore")
 
 
 def time_range(start_time: Time, stop_time: Time, step_sec: float) -> Iterator[Time]:
@@ -340,7 +358,7 @@ def _open(
 def _open(
     path: Union[str, Path], mode: str, compression: Optional[str] = None
 ) -> Union[TextIO, BinaryIO]:
-    if mode == "rt":
+    if mode in ("rt", "rb"):
         compression = _get_compression(path)
     openers = {"gzip": gzip.open, "bz2": bz2.open, "lzma": lzma.open, None: open}
     return openers[compression](path, mode)
